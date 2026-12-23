@@ -133,6 +133,13 @@ def main():
                 page = None
                 try:
                     page = browser.new_page(locale="en-GB", timezone_id="Europe/London")
+                    # Set AliExpress storefront preferences before navigation; locale alone does not override its region cookie.
+                    page.context.add_cookies([{
+                        "name": "aep_usuc_f",
+                        "value": "site=glo&c_tp=GBP&region=GB&b_locale=en_GB",
+                        "domain": ".aliexpress.com",
+                        "path": "/",
+                    }])
                     page.set_extra_http_headers({"Accept-Language": "en-GB,en;q=0.9"})
                     batch = scrape_page(page, source)
                     if batch:

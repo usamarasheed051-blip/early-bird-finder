@@ -21,10 +21,10 @@ def scrape_page(page,source):
     if 30<len(txt)<1800:card=parent
     else:break
    txt=" ".join((card.inner_text(timeout=1000) or "").split())
-   if not re.search(r"early\\s*bird\\s*deal",txt,re.I) or not re.search(r"\\bchoice\\b",txt,re.I) or not re.search(r"free\\s+shipping\\s+over\\s*£\\s?8(?:\\.00)?",txt,re.I):continue
+   if not re.search(r"early\s*bird\s*deal",txt,re.I) or not re.search(r"\bchoice\b",txt,re.I) or not re.search(r"free\s+shipping\s+over\s*£\s?8(?:\.00)?",txt,re.I):continue
    title=(a.get_attribute("title") or a.inner_text() or txt)[:450]
    img=card.locator("img").first;image=img.get_attribute("src") if img.count() else None
-   pm=re.search(r"£\\s?\\d[\\d,.]*",txt);pid=re.search(r"/item/(\\d+)\\.html",href)
+   pm=re.search(r"£\s?\d[\d,.]*",txt);pid=re.search(r"/item/(\d+)\.html",href)
    product_id=pid.group(1) if pid else hashlib.sha1(href.encode()).hexdigest()
    found[product_id]={"product_id":product_id,"title":title,"url":href,"image_url":image,"price":pm.group(0) if pm else None,"currency":"GBP","source_url":source}
   except Exception:continue

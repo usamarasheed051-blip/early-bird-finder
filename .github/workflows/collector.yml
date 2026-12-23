@@ -1,5 +1,6 @@
 name: Early Bird product collector
 
+# Triggered again after syncing the collector authentication secret.
 on:
   schedule:
     - cron: "17,47 * * * *"

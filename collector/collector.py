@@ -12,7 +12,7 @@ HEADERS = {"x-collector-token": TOKEN, "Content-Type": "application/json"}
 
 EARLY_BIRD = re.compile(r"early\s*bird\s*deal", re.I)
 CHOICE = re.compile(r"\bchoice\b", re.I)
-FREE_SHIPPING = re.compile(r"free\s+shipping\s+over\s*£\s*8(?:[.,]00)?\b", re.I)
+FREE_SHIPPING = re.compile(r"free\s+shipping\s+over\s*[£￡]\s*([0-9]+(?:[.,][0-9]{1,2})?)", re.I)
 
 
 def clean_url(url):
@@ -73,13 +73,15 @@ def scrape_page(page, source):
             checked += 1
             card_text = next((t for t in candidate_texts
                               if EARLY_BIRD.search(t) and CHOICE.search(t)
-                              and (shipping := FREE_SHIPPING.search(t))\n                              and float(shipping.group(1).replace(",", ".")) >= 8.0), None)
+                              and (shipping := FREE_SHIPPING.search(t))
+                              and float(shipping.group(1).replace(",", ".")) >= 8.0), None)
 
             # Diagnostics distinguish which badge/filter is missing on the rendered page.
             combined = " ".join(candidate_texts)
             early_hits += int(bool(EARLY_BIRD.search(combined)))
             choice_hits += int(bool(CHOICE.search(combined)))
-            shipping_match = FREE_SHIPPING.search(combined)\n            shipping_hits += int(bool(shipping_match and float(shipping_match.group(1).replace(",", ".")) >= 8.0))
+            shipping_match = FREE_SHIPPING.search(combined)
+            shipping_hits += int(bool(shipping_match and float(shipping_match.group(1).replace(",", ".")) >= 8.0))
             if not card_text:
                 continue
 
@@ -103,7 +105,7 @@ def scrape_page(page, source):
                         image = value.split(",")[0].strip().split(" ")[0]
                         break
 
-            price_match = re.search(r"£\s?\d[\d,.]*", card_text)
+            price_match = re.search(r"[£￡]\s?\d[\d,.]*", card_text)
             id_match = re.search(r"/item/(\d+)\.html", href)
             product_id = id_match.group(1) if id_match else hashlib.sha1(href.encode()).hexdigest()
             found[product_id] = {

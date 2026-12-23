@@ -10,49 +10,100 @@ TOKEN = os.environ["COLLECTOR_TOKEN"]
 SOURCES = [u.strip() for u in os.environ.get("SOURCE_URLS", "").split(",") if u.strip()]
 HEADERS = {"x-collector-token": TOKEN, "Content-Type": "application/json"}
 
+EARLY_BIRD = re.compile(r"early\s*bird\s*deal", re.I)
+CHOICE = re.compile(r"\bchoice\b", re.I)
+FREE_SHIPPING = re.compile(r"free\s+shipping\s+over\s*£\s*8(?:[.,]00)?\b", re.I)
+
 
 def clean_url(url):
     p = urlparse(url)
     return urlunparse((p.scheme, p.netloc, p.path, "", "", ""))
 
 
+def visible_text(locator):
+    try:
+        return " ".join((locator.inner_text(timeout=1200) or "").split())
+    except Exception:
+        return ""
+
+
 def scrape_page(page, source):
-    page.goto(source, wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_timeout(5000)
-    for _ in range(3):
-        page.mouse.wheel(0, 1200)
-        page.wait_for_timeout(1200)
+    response = page.goto(source, wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(6500)
+    for _ in range(5):
+        page.mouse.wheel(0, 1100)
+        page.wait_for_timeout(1000)
 
+    print(f"Page loaded: {page.url}")
+    print(f"HTTP status: {response.status if response else 'unknown'}")
+    print(f"Page title: {page.title()}")
+    body_text = visible_text(page.locator("body"))
+    print(f"Page text sample: {body_text[:900]}")
+
+    anchors = page.locator('a[href*="/item/"]')
+    anchor_count = anchors.count()
+    print(f"Product links found: {anchor_count}")
     found = {}
-    for anchor in page.locator('a[href*="/item/"]').all():
+    checked = 0
+    early_hits = choice_hits = shipping_hits = 0
+
+    for index in range(anchor_count):
+        anchor = anchors.nth(index)
         try:
-            href = clean_url(urljoin(source, anchor.get_attribute("href") or ""))
-            if "aliexpress.com/item/" not in href:
-                continue
-            card = anchor
-            for _ in range(5):
-                parent = card.locator("xpath=..")
-                txt = (parent.inner_text(timeout=1000) or "").strip()
-                if 30 < len(txt) < 1800:
-                    card = parent
-                else:
-                    break
-            txt = " ".join((card.inner_text(timeout=1000) or "").split())
-            if not re.search(r"early\s*bird\s*deal", txt, re.I):
-                continue
-            if not re.search(r"\bchoice\b", txt, re.I):
-                continue
-            if not re.search(r"free\s+shipping\s+over\s*£\s?8(?:\.00)?", txt, re.I):
+            raw_href = anchor.get_attribute("href") or ""
+            href = clean_url(urljoin(page.url, raw_href))
+            if "aliexpress." not in href or "/item/" not in href:
                 continue
 
-            title = (anchor.get_attribute("title") or anchor.inner_text() or txt)[:450]
-            image_locator = card.locator("img").first
+            # AliExpress nests badges and product text differently across layouts.
+            # Search several ancestors and retain the smallest useful product-card text.
+            candidate_texts = []
+            parent = anchor
+            for _ in range(9):
+                txt = visible_text(parent)
+                if txt and txt not in candidate_texts:
+                    candidate_texts.append(txt)
+                try:
+                    parent = parent.locator("xpath=..")
+                except Exception:
+                    break
+
+            if not candidate_texts:
+                continue
+            checked += 1
+            card_text = next((t for t in candidate_texts
+                              if EARLY_BIRD.search(t) and CHOICE.search(t)
+                              and FREE_SHIPPING.search(t)), None)
+
+            # Diagnostics distinguish which badge/filter is missing on the rendered page.
+            combined = " ".join(candidate_texts)
+            early_hits += int(bool(EARLY_BIRD.search(combined)))
+            choice_hits += int(bool(CHOICE.search(combined)))
+            shipping_hits += int(bool(FREE_SHIPPING.search(combined)))
+            if not card_text:
+                continue
+
+            # Pick the ancestor that contains all badges; it may be wider than the title link.
+            card = anchor
+            for _ in range(9):
+                if visible_text(card) == card_text:
+                    break
+                try:
+                    card = card.locator("xpath=..")
+                except Exception:
+                    break
+
+            title = (anchor.get_attribute("title") or visible_text(anchor) or card_text)[:450]
             image = None
+            image_locator = card.locator("img").first
             if image_locator.count():
-                image = (image_locator.get_attribute("src")
-                         or image_locator.get_attribute("data-src")
-                         or image_locator.get_attribute("data-lazy-src"))
-            price_match = re.search(r"£\s?\d[\d,.]*", txt)
+                for attr in ("src", "data-src", "data-lazy-src", "srcset"):
+                    value = image_locator.get_attribute(attr)
+                    if value:
+                        image = value.split(",")[0].strip().split(" ")[0]
+                        break
+
+            price_match = re.search(r"£\s?\d[\d,.]*", card_text)
             id_match = re.search(r"/item/(\d+)\.html", href)
             product_id = id_match.group(1) if id_match else hashlib.sha1(href.encode()).hexdigest()
             found[product_id] = {
@@ -65,7 +116,9 @@ def scrape_page(page, source):
                 "source_url": source,
             }
         except Exception as exc:
-            print(f"Skipped one product card: {exc}")
+            print(f"Skipped product link {index}: {exc}")
+
+    print(f"Cards checked: {checked}; Early Bird mentions: {early_hits}; Choice mentions: {choice_hits}; £8 shipping mentions: {shipping_hits}")
     return list(found.values())
 
 
@@ -79,7 +132,8 @@ def main():
             for source in SOURCES:
                 page = None
                 try:
-                    page = browser.new_page(locale="en-GB")
+                    page = browser.new_page(locale="en-GB", timezone_id="Europe/London")
+                    page.set_extra_http_headers({"Accept-Language": "en-GB,en;q=0.9"})
                     batch = scrape_page(page, source)
                     if batch:
                         response = requests.post(

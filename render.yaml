@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: early-bird-finder-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SHARED_LOGIN_EMAIL
+        sync: false
+      - key: SHARED_LOGIN_PASSWORD_HASH
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: COLLECTOR_TOKEN
+        generateValue: true
+      - key: ALLOWED_ORIGIN
+        value: "*"
+  - type: worker
+    name: early-bird-finder-collector
+    runtime: docker
+    plan: starter
+    rootDir: collector
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: API_BASE_URL
+        fromService:
+          type: web
+          name: early-bird-finder-api
+          property: host
+        # Add https:// to the service host in Render if required.
+      - key: COLLECTOR_TOKEN
+        sync: false
+      - key: SOURCE_URLS
+        sync: false
+      - key: POLL_MINUTES
+        value: "20"

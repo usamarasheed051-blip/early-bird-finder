@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Early Bird Finder",
+  "version": "1.0.0",
+  "description": "Shared-login live feed of AliExpress Early Bird products.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://*.onrender.com/*"],
+  "action": {"default_popup":"popup.html","default_title":"Early Bird Finder"}
+}

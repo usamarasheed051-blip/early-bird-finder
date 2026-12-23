@@ -30,11 +30,7 @@ services:
     dockerfilePath: ./Dockerfile
     envVars:
       - key: API_BASE_URL
-        fromService:
-          type: web
-          name: early-bird-finder-api
-          property: host
-        # Add https:// to the service host in Render if required.
+        sync: false
       - key: COLLECTOR_TOKEN
         sync: false
       - key: SOURCE_URLS

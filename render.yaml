@@ -12,13 +12,7 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: SHARED_LOGIN_EMAIL
-        sync: false
-      - key: SHARED_LOGIN_PASSWORD_HASH
-        sync: false
-      - key: JWT_SECRET
-        generateValue: true
       - key: COLLECTOR_TOKEN
-        generateValue: true
+        sync: false
       - key: ALLOWED_ORIGIN
         value: "*"

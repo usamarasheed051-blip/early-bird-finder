@@ -22,18 +22,3 @@ services:
         generateValue: true
       - key: ALLOWED_ORIGIN
         value: "*"
-  - type: worker
-    name: early-bird-finder-collector
-    runtime: docker
-    plan: starter
-    rootDir: collector
-    dockerfilePath: ./Dockerfile
-    envVars:
-      - key: API_BASE_URL
-        sync: false
-      - key: COLLECTOR_TOKEN
-        sync: false
-      - key: SOURCE_URLS
-        sync: false
-      - key: POLL_MINUTES
-        value: "20"

@@ -73,13 +73,13 @@ def scrape_page(page, source):
             checked += 1
             card_text = next((t for t in candidate_texts
                               if EARLY_BIRD.search(t) and CHOICE.search(t)
-                              and FREE_SHIPPING.search(t)), None)
+                              and (shipping := FREE_SHIPPING.search(t))\n                              and float(shipping.group(1).replace(",", ".")) >= 8.0), None)
 
             # Diagnostics distinguish which badge/filter is missing on the rendered page.
             combined = " ".join(candidate_texts)
             early_hits += int(bool(EARLY_BIRD.search(combined)))
             choice_hits += int(bool(CHOICE.search(combined)))
-            shipping_hits += int(bool(FREE_SHIPPING.search(combined)))
+            shipping_match = FREE_SHIPPING.search(combined)\n            shipping_hits += int(bool(shipping_match and float(shipping_match.group(1).replace(",", ".")) >= 8.0))
             if not card_text:
                 continue
 

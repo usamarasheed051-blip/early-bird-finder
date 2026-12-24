@@ -1,29 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Early Bird Finder",
-  "version": "1.2.0",
-  "description": "Find AliExpress Early Bird deals that match your filters.",
+  "version": "1.3.0",
+  "description": "Browse verified AliExpress Early Bird deals in a simple product feed.",
   "permissions": [
     "tabs"
   ],
   "host_permissions": [
-    "https://early-bird-finder.onrender.com/*",
-    "https://*.aliexpress.com/*"
+    "https://early-bird-finder.onrender.com/*"
   ],
   "action": {
     "default_title": "Open Early Bird Deals"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "https://*.aliexpress.com/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
   "background": {
     "service_worker": "background.js"
   }

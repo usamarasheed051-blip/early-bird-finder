@@ -171,6 +171,7 @@ def main():
         browser = playwright.chromium.launch(headless=True)
         try:
             total = 0
+            source_failures = 0
             for source in SOURCES:
                 page = None
                 try:
@@ -196,10 +197,20 @@ def main():
                         print(f"{source}: no cards met all three product-level criteria")
                     total += len(batch)
                 except Exception as exc:
+                    source_failures += 1
                     print(f"Collection error for {source}: {exc}")
                 finally:
                     if page:
                         page.close()
+            if total == 0 and source_failures == 0:
+                response = requests.post(
+                    API + "/api/admin/clear-feed",
+                    headers=HEADERS,
+                    json={},
+                    timeout=30,
+                )
+                response.raise_for_status()
+                print("No verified matches in successful source checks; cleared the old product feed.")
             print(f"Collection run complete: {total} individually verified matching products.")
         finally:
             browser.close()

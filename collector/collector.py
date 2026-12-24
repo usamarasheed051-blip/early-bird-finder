@@ -58,7 +58,7 @@ def extract_card(anchor, page_url):
     href = clean_url(urljoin(page_url, anchor.get_attribute("href") or ""))
     if "aliexpress." not in href or "/item/" not in href:
         return None
-    id_match = re.search(r"/item/(?:\\d+/)?(\\d+)(?:\\.html)?", href)
+    id_match = re.search(r"/item/(?:\d+/)?(\d+)(?:\.html)?", href)
     if not id_match:
         return None
     product_id = id_match.group(1)
@@ -73,7 +73,7 @@ def extract_card(anchor, page_url):
             links = node.locator('a[href*="/item/"]')
             ids = set()
             for i in range(min(links.count(), 20)):
-                match = re.search(r"/item/(?:\\d+/)?(\\d+)(?:\\.html)?", links.nth(i).get_attribute("href") or "")
+                match = re.search(r"/item/(?:\d+/)?(\d+)(?:\.html)?", links.nth(i).get_attribute("href") or "")
                 if match:
                     ids.add(match.group(1))
             if ids == {product_id} and EARLY_BIRD.search(txt):

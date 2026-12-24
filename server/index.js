@@ -90,6 +90,16 @@ app.post("/api/admin/products", collectorAuth, async (req, res) => {
 
   if (!safe.length) return res.json({ upserted: 0 });
 
+  // Hide the previous feed first so old, unverified matches do not remain visible.
+  const { error: deactivateError } = await supabase
+    .from("products")
+    .update({ is_active: false })
+    .eq("is_active", true);
+  if (deactivateError) {
+    console.error("Could not deactivate previous feed", { code: deactivateError.code, message: deactivateError.message });
+    return res.status(500).json({ error: "Could not refresh product feed.", code: deactivateError.code || "DATABASE_ERROR" });
+  }
+
   const { data, error } = await supabase
     .from("products")
     .upsert(safe, { onConflict: "aliexpress_id" })

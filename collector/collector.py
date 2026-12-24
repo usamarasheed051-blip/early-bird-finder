@@ -139,8 +139,10 @@ def verify_choice_and_shipping(context, product):
         if not EARLY_BIRD.search(body):
             print(f"Detail check {product['product_id']}: Early Bird label absent on detail page (campaign card confirms it)")
         detail_price = extract_price(body)
-        if detail_price:
-            product["price"] = detail_price
+        if not detail_price:
+            print(f"Detail check {product['product_id']}: GBP product price not available")
+            return None
+        product["price"] = detail_price
         product["verified_criteria"] = {
             "early_bird_deal": True,
             "choice": True,

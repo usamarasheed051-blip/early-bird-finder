@@ -7,7 +7,12 @@ from playwright.sync_api import sync_playwright
 
 API = os.environ["API_BASE_URL"].rstrip("/")
 TOKEN = os.environ["COLLECTOR_TOKEN"]
+DEFAULT_EARLY_BIRD_SOURCE = "https://www.aliexpress.com/ssr/300000558/cMKKyaHeex?locale=en_GB&shipTo=GB&currency=GBP"
 SOURCES = [u.strip() for u in os.environ.get("SOURCE_URLS", "").split(",") if u.strip()]
+# The old wholesale keyword page is a generic search, not the Early Bird campaign feed.
+SOURCES = [DEFAULT_EARLY_BIRD_SOURCE if "wholesale-early-bird-deal" in u else u for u in SOURCES]
+if not SOURCES:
+    SOURCES = [DEFAULT_EARLY_BIRD_SOURCE]
 HEADERS = {"x-collector-token": TOKEN, "Content-Type": "application/json"}
 
 EARLY_BIRD = re.compile(r"early\s*bird\s*deal", re.I)
@@ -53,34 +58,27 @@ def extract_card(anchor, page_url):
     href = clean_url(urljoin(page_url, anchor.get_attribute("href") or ""))
     if "aliexpress." not in href or "/item/" not in href:
         return None
-    id_match = re.search(r"/item/(\d+)(?:\.html)?", href)
+    id_match = re.search(r"/item/(?:\\d+/)?(\\d+)(?:\\.html)?", href)
     if not id_match:
         return None
     product_id = id_match.group(1)
 
-    # Accept only the smallest ancestor containing exactly this one product ID.
     node = anchor
     matched = None
-    for _ in range(14):
+    for _ in range(12):
         if not node or node.count() == 0:
             break
         txt = text_of(node)
-        if txt and len(txt) <= 1100:
+        if txt and len(txt) <= 1800:
             links = node.locator('a[href*="/item/"]')
             ids = set()
-            for i in range(min(links.count(), 12)):
-                match = re.search(r"/item/(\d+)(?:\.html)?", links.nth(i).get_attribute("href") or "")
+            for i in range(min(links.count(), 20)):
+                match = re.search(r"/item/(?:\\d+/)?(\\d+)(?:\\.html)?", links.nth(i).get_attribute("href") or "")
                 if match:
                     ids.add(match.group(1))
-            shipping = FREE_SHIPPING.search(txt)
-            if ids == {product_id} and EARLY_BIRD.search(txt) and CHOICE.search(txt) and shipping:
-                try:
-                    threshold = float(shipping.group(1).replace(",", "."))
-                except ValueError:
-                    threshold = 0
-                if threshold >= 8:
-                    matched = (node, txt, threshold)
-                    break
+            if ids == {product_id} and EARLY_BIRD.search(txt):
+                matched = (node, txt)
+                break
         try:
             node = node.locator("xpath=..")
         except Exception:
@@ -88,15 +86,15 @@ def extract_card(anchor, page_url):
 
     if not matched:
         return None
-    card, card_text, threshold = matched
+    card, card_text = matched
     title = (anchor.get_attribute("title") or text_of(anchor) or card_text).strip()[:450]
     image = None
     images = card.locator("img")
-    for i in range(min(images.count(), 5)):
+    for i in range(min(images.count(), 8)):
         img = images.nth(i)
         for attr in ("src", "data-src", "data-lazy-src"):
             value = img.get_attribute(attr)
-            if value and value.startswith("http"):
+            if value and value.startswith("http") and not any(x in value.lower() for x in ("logo", "icon", "avatar")):
                 image = value
                 break
         if image:
@@ -110,20 +108,54 @@ def extract_card(anchor, page_url):
         "price": extract_price(card_text),
         "currency": "GBP",
         "source_url": page_url,
-        "verified_criteria": {
-            "early_bird_deal": True,
-            "choice": True,
-            "free_shipping_threshold_gbp": threshold,
-        },
+        "early_bird_verified": True,
     }
 
 
-def scrape_page(page, source):
+def verify_choice_and_shipping(context, product):
+    detail = None
+    page = context.new_page()
+    try:
+        detail_url = product["url"] + ("&" if "?" in product["url"] else "?") + "shipTo=GB&currency=GBP"
+        response = page.goto(detail_url, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(3500)
+        if response and response.status >= 400:
+            print(f"Detail check {product['product_id']}: HTTP {response.status}")
+            return None
+        body = text_of(page.locator("body"))
+        choice_match = CHOICE.search(body)
+        shipping = FREE_SHIPPING.search(body)
+        if not choice_match or not shipping:
+            print(f"Detail check {product['product_id']}: Choice={bool(choice_match)}; shipping_threshold={shipping.group(1) if shipping else 'not found'}")
+            return None
+        try:
+            threshold = float(shipping.group(1).replace(",", "."))
+        except ValueError:
+            return None
+        if threshold < 8:
+            print(f"Detail check {product['product_id']}: shipping threshold below GBP 8")
+            return None
+        if not EARLY_BIRD.search(body):
+            print(f"Detail check {product['product_id']}: Early Bird label absent on detail page (campaign card confirms it)")
+        product["verified_criteria"] = {
+            "early_bird_deal": True,
+            "choice": True,
+            "free_shipping_threshold_gbp": threshold,
+        }
+        return product
+    except Exception as exc:
+        print(f"Detail check {product['product_id']} failed: {exc}")
+        return None
+    finally:
+        page.close()
+
+
+def scrape_page(context, page, source):
     response = page.goto(source, wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_timeout(7000)
-    for _ in range(6):
-        page.mouse.wheel(0, 1000)
-        page.wait_for_timeout(900)
+    page.wait_for_timeout(6500)
+    for _ in range(4):
+        page.mouse.wheel(0, 900)
+        page.wait_for_timeout(700)
 
     print(f"Page loaded: {page.url}")
     print(f"HTTP status: {response.status if response else 'unknown'}")
@@ -132,37 +164,23 @@ def scrape_page(page, source):
     anchors = page.locator('a[href*="/item/"]')
     count = anchors.count()
     print(f"Product links found: {count}")
-    found = {}
-    checked = 0
-    diagnostic_samples = 0
+    candidates = {}
     for index in range(count):
         try:
-            anchor = anchors.nth(index)
-            checked += 1
-            product = extract_card(anchor, page.url)
+            product = extract_card(anchors.nth(index), page.url)
             if product:
-                found[product["product_id"]] = product
-            elif diagnostic_samples < 4:
-                diagnostic_samples += 1
-                node = anchor
-                sample = []
-                for depth in range(14):
-                    if not node or node.count() == 0:
-                        break
-                    txt = text_of(node)
-                    if txt:
-                        sample.append({"depth": depth, "chars": len(txt), "early": bool(EARLY_BIRD.search(txt)), "choice": bool(CHOICE.search(txt)), "shipping": bool(FREE_SHIPPING.search(txt)), "text": txt[:350]})
-                    try:
-                        node = node.locator("xpath=..")
-                    except Exception:
-                        break
-                print(f"Diagnostic card sample {index}: {sample}")
+                candidates[product["product_id"]] = product
         except Exception as exc:
             print(f"Skipped product link {index}: {exc}")
 
-    print(f"Product links checked: {checked}; individually verified matching cards: {len(found)}")
-    return list(found.values())
-
+    print(f"Early Bird campaign cards identified: {len(candidates)}")
+    verified = []
+    for product in list(candidates.values())[:60]:
+        match = verify_choice_and_shipping(context, product)
+        if match:
+            verified.append(match)
+    print(f"Individually verified Early Bird + Choice + GBP shipping-threshold products: {len(verified)}")
+    return verified
 
 def main():
     if not SOURCES:
@@ -183,7 +201,7 @@ def main():
                         "path": "/",
                     }])
                     page.set_extra_http_headers({"Accept-Language": "en-GB,en;q=0.9"})
-                    batch = scrape_page(page, source)
+                    batch = scrape_page(page.context, page, source)
                     if batch:
                         response = requests.post(
                             API + "/api/admin/products",

@@ -13,6 +13,7 @@ HEADERS = {"x-collector-token": TOKEN, "Content-Type": "application/json"}
 EARLY_BIRD = re.compile(r"early\s*bird\s*deal", re.I)
 CHOICE = re.compile(r"\bchoice\b", re.I)
 FREE_SHIPPING = re.compile(r"free\s+shipping\s+over\s*[£￡]\s*([0-9]+(?:[.,][0-9]{1,2})?)", re.I)
+PRICE = re.compile(r"[£￡]\s?([0-9]+(?:[,.][0-9]{1,2})?)")
 
 
 def clean_url(url):
@@ -20,107 +21,121 @@ def clean_url(url):
     return urlunparse((p.scheme, p.netloc, p.path, "", "", ""))
 
 
-def visible_text(locator):
+def text_of(locator):
     try:
-        return " ".join((locator.inner_text(timeout=1200) or "").split())
+        return " ".join((locator.inner_text(timeout=1000) or "").split())
     except Exception:
         return ""
 
 
+def extract_price(text):
+    # Shipping thresholds and discount/coin text must never be mistaken for product price.
+    cleaned = re.sub(r"free\s+shipping\s+over\s*[£￡]\s*[0-9]+(?:[.,][0-9]{1,2})?", "", text, flags=re.I)
+    matches = PRICE.findall(cleaned)
+    if not matches:
+        return None
+    try:
+        return f"{float(matches[0].replace(',', '.')):.2f}"
+    except ValueError:
+        return None
+
+
+def extract_card(anchor, page_url):
+    href = clean_url(urljoin(page_url, anchor.get_attribute("href") or ""))
+    if "aliexpress." not in href or "/item/" not in href:
+        return None
+    id_match = re.search(r"/item/(\d+)(?:\.html)?", href)
+    if not id_match:
+        return None
+    product_id = id_match.group(1)
+
+    # Accept only the smallest ancestor containing exactly this one product ID.
+    node = anchor
+    matched = None
+    for _ in range(10):
+        if not node or node.count() == 0:
+            break
+        txt = text_of(node)
+        if txt and len(txt) <= 1100:
+            links = node.locator('a[href*="/item/"]')
+            ids = set()
+            for i in range(min(links.count(), 12)):
+                match = re.search(r"/item/(\d+)(?:\.html)?", links.nth(i).get_attribute("href") or "")
+                if match:
+                    ids.add(match.group(1))
+            shipping = FREE_SHIPPING.search(txt)
+            if ids == {product_id} and EARLY_BIRD.search(txt) and CHOICE.search(txt) and shipping:
+                try:
+                    threshold = float(shipping.group(1).replace(",", "."))
+                except ValueError:
+                    threshold = 0
+                if threshold >= 8:
+                    matched = (node, txt, threshold)
+                    break
+        try:
+            node = node.locator("xpath=..")
+        except Exception:
+            break
+
+    if not matched:
+        return None
+    card, card_text, threshold = matched
+    title = (anchor.get_attribute("title") or text_of(anchor) or card_text).strip()[:450]
+    image = None
+    images = card.locator("img")
+    for i in range(min(images.count(), 5)):
+        img = images.nth(i)
+        for attr in ("src", "data-src", "data-lazy-src"):
+            value = img.get_attribute(attr)
+            if value and value.startswith("http"):
+                image = value
+                break
+        if image:
+            break
+
+    return {
+        "product_id": product_id,
+        "title": title,
+        "url": href,
+        "image_url": image,
+        "price": extract_price(card_text),
+        "currency": "GBP",
+        "source_url": page_url,
+        "verified_criteria": {
+            "early_bird_deal": True,
+            "choice": True,
+            "free_shipping_threshold_gbp": threshold,
+        },
+    }
+
+
 def scrape_page(page, source):
     response = page.goto(source, wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_timeout(6500)
-    for _ in range(5):
-        page.mouse.wheel(0, 1100)
-        page.wait_for_timeout(1000)
+    page.wait_for_timeout(7000)
+    for _ in range(6):
+        page.mouse.wheel(0, 1000)
+        page.wait_for_timeout(900)
 
     print(f"Page loaded: {page.url}")
     print(f"HTTP status: {response.status if response else 'unknown'}")
     print(f"Page title: {page.title()}")
-    body_text = visible_text(page.locator("body"))
-    print(f"Page text sample: {body_text[:900]}")
 
     anchors = page.locator('a[href*="/item/"]')
-    anchor_count = anchors.count()
-    print(f"Product links found: {anchor_count}")
+    count = anchors.count()
+    print(f"Product links found: {count}")
     found = {}
     checked = 0
-    early_hits = choice_hits = shipping_hits = 0
-
-    for index in range(anchor_count):
-        anchor = anchors.nth(index)
+    for index in range(count):
         try:
-            raw_href = anchor.get_attribute("href") or ""
-            href = clean_url(urljoin(page.url, raw_href))
-            if "aliexpress." not in href or "/item/" not in href:
-                continue
-
-            # AliExpress nests badges and product text differently across layouts.
-            # Search several ancestors and retain the smallest useful product-card text.
-            candidate_texts = []
-            parent = anchor
-            for _ in range(9):
-                txt = visible_text(parent)
-                if txt and txt not in candidate_texts:
-                    candidate_texts.append(txt)
-                try:
-                    parent = parent.locator("xpath=..")
-                except Exception:
-                    break
-
-            if not candidate_texts:
-                continue
+            anchor = anchors.nth(index)
             checked += 1
-            card_text = next((t for t in candidate_texts
-                              if EARLY_BIRD.search(t) and CHOICE.search(t)
-                              and (shipping := FREE_SHIPPING.search(t))
-                              and float(shipping.group(1).replace(",", ".")) >= 8.0), None)
-
-            # Diagnostics distinguish which badge/filter is missing on the rendered page.
-            combined = " ".join(candidate_texts)
-            early_hits += int(bool(EARLY_BIRD.search(combined)))
-            choice_hits += int(bool(CHOICE.search(combined)))
-            shipping_match = FREE_SHIPPING.search(combined)
-            shipping_hits += int(bool(shipping_match and float(shipping_match.group(1).replace(",", ".")) >= 8.0))
-            if not card_text:
-                continue
-
-            # Pick the ancestor that contains all badges; it may be wider than the title link.
-            card = anchor
-            for _ in range(9):
-                if visible_text(card) == card_text:
-                    break
-                try:
-                    card = card.locator("xpath=..")
-                except Exception:
-                    break
-
-            title = (anchor.get_attribute("title") or visible_text(anchor) or card_text)[:450]
-            image = None
-            image_locator = card.locator("img").first
-            if image_locator.count():
-                for attr in ("src", "data-src", "data-lazy-src", "srcset"):
-                    value = image_locator.get_attribute(attr)
-                    if value:
-                        image = value.split(",")[0].strip().split(" ")[0]
-                        break
-
-            price_match = re.search(r"[£￡]\s?\d[\d,.]*", card_text)
-            id_match = re.search(r"/item/(\d+)\.html", href)
-            product_id = id_match.group(1) if id_match else hashlib.sha1(href.encode()).hexdigest()
-            found[product_id] = {
-                "product_id": product_id,
-                "title": title,
-                "url": href,
-                "image_url": image,
-                "price": price_match.group(0) if price_match else None,
-                "currency": "GBP",
-                "source_url": source,
-            }
+            product = extract_card(anchor, page.url)
+            if product:
+                found[product["product_id"]] = product
         except Exception as exc:
             print(f"Skipped product link {index}: {exc}")
 
-    print(f"Cards checked: {checked}; Early Bird mentions: {early_hits}; Choice mentions: {choice_hits}; £8 shipping mentions: {shipping_hits}")
+    print(f"Product links checked: {checked}; individually verified matching cards: {len(found)}")
     return list(found.values())
 
 
@@ -135,7 +150,6 @@ def main():
                 page = None
                 try:
                     page = browser.new_page(locale="en-GB", timezone_id="Europe/London")
-                    # Set AliExpress storefront preferences before navigation; locale alone does not override its region cookie.
                     page.context.add_cookies([{
                         "name": "aep_usuc_f",
                         "value": "site=glo&c_tp=GBP&region=GB&b_locale=en_GB",
@@ -152,16 +166,16 @@ def main():
                             timeout=30,
                         )
                         response.raise_for_status()
-                        print(f"{source}: {len(batch)} matches; saved {response.json().get('upserted', 0)}")
+                        print(f"{source}: {len(batch)} verified matches; saved {response.json().get('upserted', 0)}")
                     else:
-                        print(f"{source}: 0 matches")
+                        print(f"{source}: no cards met all three product-level criteria")
                     total += len(batch)
                 except Exception as exc:
                     print(f"Collection error for {source}: {exc}")
                 finally:
                     if page:
                         page.close()
-            print(f"Collection run complete: {total} matching products.")
+            print(f"Collection run complete: {total} individually verified matching products.")
         finally:
             browser.close()
 

@@ -73,6 +73,18 @@ app.get("/api/products", async (req, res) => {
   });
 });
 
+app.post("/api/admin/clear-feed", collectorAuth, async (_req, res) => {
+  const { error } = await supabase
+    .from("products")
+    .update({ is_active: false })
+    .eq("is_active", true);
+  if (error) {
+    console.error("Could not clear product feed", { code: error.code, message: error.message });
+    return res.status(500).json({ error: "Could not clear product feed.", code: error.code || "DATABASE_ERROR" });
+  }
+  res.json({ cleared: true });
+});
+
 app.post("/api/admin/products", collectorAuth, async (req, res) => {
   const products = Array.isArray(req.body.products) ? req.body.products : [];
   if (!products.length) return res.json({ upserted: 0 });

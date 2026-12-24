@@ -23,7 +23,16 @@ def clean_url(url):
 
 def text_of(locator):
     try:
-        return " ".join((locator.inner_text(timeout=1000) or "").split())
+        visible = locator.inner_text(timeout=1000) or ""
+        labels = locator.locator("[alt],[title],[aria-label]")
+        extras = []
+        for i in range(min(labels.count(), 30)):
+            item = labels.nth(i)
+            for attr in ("alt", "title", "aria-label"):
+                value = item.get_attribute(attr)
+                if value:
+                    extras.append(value)
+        return " ".join((visible + " " + " ".join(extras)).split())
     except Exception:
         return ""
 
@@ -52,7 +61,7 @@ def extract_card(anchor, page_url):
     # Accept only the smallest ancestor containing exactly this one product ID.
     node = anchor
     matched = None
-    for _ in range(10):
+    for _ in range(14):
         if not node or node.count() == 0:
             break
         txt = text_of(node)
@@ -125,6 +134,7 @@ def scrape_page(page, source):
     print(f"Product links found: {count}")
     found = {}
     checked = 0
+    diagnostic_samples = 0
     for index in range(count):
         try:
             anchor = anchors.nth(index)
@@ -132,6 +142,21 @@ def scrape_page(page, source):
             product = extract_card(anchor, page.url)
             if product:
                 found[product["product_id"]] = product
+            elif diagnostic_samples < 4:
+                diagnostic_samples += 1
+                node = anchor
+                sample = []
+                for depth in range(14):
+                    if not node or node.count() == 0:
+                        break
+                    txt = text_of(node)
+                    if txt:
+                        sample.append({"depth": depth, "chars": len(txt), "early": bool(EARLY_BIRD.search(txt)), "choice": bool(CHOICE.search(txt)), "shipping": bool(FREE_SHIPPING.search(txt)), "text": txt[:350]})
+                    try:
+                        node = node.locator("xpath=..")
+                    except Exception:
+                        break
+                print(f"Diagnostic card sample {index}: {sample}")
         except Exception as exc:
             print(f"Skipped product link {index}: {exc}")
 

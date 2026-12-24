@@ -191,17 +191,19 @@ def main():
             total = 0
             source_failures = 0
             for source in SOURCES:
+                context = None
                 page = None
                 try:
-                    page = browser.new_page(locale="en-GB", timezone_id="Europe/London")
-                    page.context.add_cookies([{
+                    context = browser.new_context(locale="en-GB", timezone_id="Europe/London")
+                    context.add_cookies([{
                         "name": "aep_usuc_f",
                         "value": "site=glo&c_tp=GBP&region=GB&b_locale=en_GB",
                         "domain": ".aliexpress.com",
                         "path": "/",
                     }])
-                    page.set_extra_http_headers({"Accept-Language": "en-GB,en;q=0.9"})
-                    batch = scrape_page(page.context, page, source)
+                    context.set_extra_http_headers({"Accept-Language": "en-GB,en;q=0.9"})
+                    page = context.new_page()
+                    batch = scrape_page(context, page, source)
                     if batch:
                         response = requests.post(
                             API + "/api/admin/products",
@@ -218,8 +220,8 @@ def main():
                     source_failures += 1
                     print(f"Collection error for {source}: {exc}")
                 finally:
-                    if page:
-                        page.close()
+                    if context:
+                        context.close()
             if total == 0 and source_failures == 0:
                 response = requests.post(
                     API + "/api/admin/clear-feed",

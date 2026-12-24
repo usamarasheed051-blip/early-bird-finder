@@ -123,7 +123,8 @@ def verify_choice_and_shipping(context, product):
             print(f"Detail check {product['product_id']}: HTTP {response.status}")
             return None
         body = text_of(page.locator("body"))
-        choice_match = CHOICE.search(body)
+        product_section = body.split("Sold By")[0]
+        choice_match = CHOICE.search(product_section)
         shipping = FREE_SHIPPING.search(body)
         if not choice_match or not shipping:
             print(f"Detail check {product['product_id']}: Choice={bool(choice_match)}; shipping_threshold={shipping.group(1) if shipping else 'not found'}")
@@ -137,6 +138,9 @@ def verify_choice_and_shipping(context, product):
             return None
         if not EARLY_BIRD.search(body):
             print(f"Detail check {product['product_id']}: Early Bird label absent on detail page (campaign card confirms it)")
+        detail_price = extract_price(body)
+        if detail_price:
+            product["price"] = detail_price
         product["verified_criteria"] = {
             "early_bird_deal": True,
             "choice": True,
@@ -195,12 +199,20 @@ def main():
                 page = None
                 try:
                     context = browser.new_context(locale="en-GB", timezone_id="Europe/London")
-                    context.add_cookies([{
-                        "name": "aep_usuc_f",
-                        "value": "site=glo&c_tp=GBP&region=GB&b_locale=en_GB",
-                        "domain": ".aliexpress.com",
-                        "path": "/",
-                    }])
+                    context.add_cookies([
+                        {
+                            "name": "aep_usuc_f",
+                            "value": "site=glo&c_tp=GBP&region=GB&b_locale=en_GB",
+                            "domain": ".aliexpress.com",
+                            "path": "/",
+                        },
+                        {
+                            "name": "aep_usuc_f",
+                            "value": "site=glo&c_tp=GBP&region=GB&b_locale=en_GB",
+                            "domain": ".aliexpress.us",
+                            "path": "/",
+                        },
+                    ])
                     context.set_extra_http_headers({"Accept-Language": "en-GB,en;q=0.9"})
                     page = context.new_page()
                     batch = scrape_page(context, page, source)
